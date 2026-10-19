@@ -11,14 +11,17 @@ hfutils inspect <path>                       # file, component dir, pipeline
 hfutils inspect <path> --recursive           # walk a tree (replaces the old `scan`)
 hfutils inspect <path> --detail              # full tensor list
 
-hfutils convert <src> --to <layout> [opts]   # unified convert; --to comfyui | single
+hfutils comfy <src> [parts...] [opts]        # into ComfyUI folders; root: --root > $COMFYUI_MODELS > `config set comfyui_root`
+hfutils single <src> [parts...] -o <out>     # merge to single file(s)
+hfutils config set|get|path                  # stored defaults
+hfutils convert <src> --to <layout>          # DEPRECATED hidden alias
 hfutils lora convert <lora> [opts]           # rename LoRA keys for a target loader
 hfutils lora fuse <lora> <base> -o <out>     # bake a LoRA into a base checkpoint ([ml] extra)
 hfutils lora schemes                         # list LoRA conversion schemes
 hfutils civitai search|info|dl
 ```
 
-`convert --to comfyui` flags: `--root` (required), `--name`, `--only <c>` (repeat), `--skip <c>` (repeat), `--as {diffusion_model|checkpoint|vae|text_encoder|clip|lora}`, `--dry-run`, `--verify`, `--force`.
+Parts are positional (aliases in `layouts/comfyui.py` COMPONENT_ALIASES; none = all). `comfy` flags: `--root`, `--name`, `--skip <c>` (repeat), `--type`/`--as {diffusion_model|checkpoint|vae|text_encoder|clip|lora}`, `--dry-run`, `--verify`, `--force`.
 `convert --to single` flags: `--out` (required; file or directory), `--component <c>` (repeat, or `all`, for pipeline sources), `--all` (convert all pipeline components into `--out <dir>`), `--name`, `--only <c>` (repeat), `--skip <c>` (repeat), `--dry-run`, `--verify`, `--force`.
 `convert`'s `--force` writes an incomplete/corrupt source anyway (still warns; see "Incomplete/corrupt-source hard-stop" below) -- distinct from `lora convert --force`, which bypasses a scheme-mismatch check instead.
 

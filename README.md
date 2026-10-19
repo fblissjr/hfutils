@@ -1,4 +1,4 @@
-Last updated: 2026-10-18
+Last updated: 2026-10-19
 
 # hfutils
 
@@ -20,7 +20,9 @@ hfutils inspect <path>                   # file, component dir, or diffusers pip
 hfutils inspect <path> --recursive       # walk a directory tree for model dirs
 hfutils inspect <path> --detail          # include full tensor list
 
-hfutils convert <src> --to <layout>      # one convert command for all targets
+hfutils comfy <src> [parts...]           # convert into ComfyUI folders
+hfutils single <src> [parts...] -o <out> # merge into single .safetensors file(s)
+hfutils config set comfyui_root <dir>    # remember your ComfyUI models folder
 
 hfutils lora convert <lora.safetensors>  # rename LoRA keys for a target loader
 hfutils lora fuse <lora> <base> -o <out> # bake a LoRA into a base checkpoint
@@ -70,53 +72,51 @@ hfutils lora fuse <lora> <base_bf16> -o <fused> --strength 0.7
 Accepts the LoRA in either source or converted naming. Streams the base
 tensor-by-tensor, so a 26 GB checkpoint fuses in seconds with a few MB of RAM.
 
-## `convert` examples
+## `comfy` / `single` examples
+
+Set your ComfyUI models folder once (or pass `--root`, or export `COMFYUI_MODELS`):
 
 ```
-# Full diffusers pipeline -> ComfyUI folders (transformer + vae + text_encoder)
-hfutils convert <pipeline_dir> --to comfyui --root <comfyui_models>
-
-# Pick specific components (repeatable --only / --skip)
-hfutils convert <pipeline_dir> --to comfyui --root <root> --only transformer --only vae
-
-# Single fused file -> diffusion_models/
-hfutils convert <model.safetensors> --to comfyui --root <root> \
-    --as diffusion_model --name <base_name>
-
-# Preview plan + per-component metadata, write nothing
-hfutils convert <pipeline_dir> --to comfyui --root <root> --dry-run
-
-# Re-read each output after merging and confirm tensors match the plan
-hfutils convert <pipeline_dir> --to comfyui --root <root> --verify
-
-# Merge a sharded transformer into one file
-hfutils convert <sharded_dir> --to single --out <output.safetensors>
-
-# Merge one component of a pipeline without drilling into the subdir
-hfutils convert <pipeline_dir> --to single --out <output.safetensors> --component transformer
-
-# Convert all (or multiple) components of a pipeline into a flat output directory
-hfutils convert <pipeline_dir> --to single --all --out <output_dir>
-hfutils convert <pipeline_dir> --to single --component transformer --component vae --out <output_dir>
-
-# Write anyway even though a component is incomplete/corrupt or missing entirely
-hfutils convert <pipeline_dir> --to comfyui --root <root> --force
+hfutils config set comfyui_root <comfyui_models>
 ```
 
+```
+# Everything: transformer + vae + text encoder(s)
+hfutils comfy <pipeline_dir>
+
+# Just some parts (aliases: dit/unet=transformer, te=text_encoder, te2, te3)
+hfutils comfy <pipeline_dir> dit vae
+hfutils comfy <pipeline_dir> --skip te
+
+# Single file or component dir (type guessed from the name, or give --type)
+hfutils comfy <model.safetensors> --type diffusion_model --name <name>
+
+# Preview / verify / force
+hfutils comfy <pipeline_dir> --dry-run
+hfutils comfy <pipeline_dir> --verify
+hfutils comfy <pipeline_dir> --force
+
+# One merged file or a directory of merged files, no ComfyUI folders
+hfutils single <sharded_dir> -o <output.safetensors>
+hfutils single <pipeline_dir> dit -o <output.safetensors>
+hfutils single <pipeline_dir> -o <output_dir>
+```
+
+`hfutils convert <src> --to comfyui|single ...` still works but is deprecated.
 
 ## Source shapes
 
 `hfutils` auto-detects the source layout:
 
 - **Diffusers pipeline** (`PipelineSource`) — directory with `model_index.json`. Components (`transformer`, `vae`, `text_encoder[_N]`) are discovered from the subfolders.
-- **Component directory** (`ComponentSource`) — sharded (`*.safetensors.index.json`) or single-file. Requires `--as <target>` with `--to comfyui`.
+- **Component directory** (`ComponentSource`) — sharded (`*.safetensors.index.json`) or single-file. With `comfy`, the destination type is guessed from the name or set with `--type <target>`.
 - **Single `.safetensors` file** (`SafetensorsFileSource`) — e.g. fused quantized checkpoints.
 - **GGUF file** (`GgufFileSource`) — recognized for inspection; shows rope parameters, token ids, and chat template.
 - **Pytorch directory** (`PytorchDirSource`) — legacy `.bin` / `.pt` / `.pth`. Recognized and reported; not convertible today.
 
 ## Incomplete or missing sources
 
-`convert` refuses to write a component that's missing shards, corrupt, or absent
+`comfy`/`single` refuse to write a component that's missing shards, corrupt, or absent
 entirely (e.g. an interrupted download) -- writing anyway would silently produce
 a truncated or partial output with no error. `--dry-run` surfaces these problems
 without writing anything; pass `--force` to write regardless (still prints a
@@ -128,7 +128,7 @@ source problem it was forced past.
 
 ## Memory
 
-`convert --to single` (and merging inside `convert --to comfyui`) stream tensor bytes straight from each shard into the output. Peak Python allocation is under 10 MiB regardless of model size; a 23 GB sharded transformer merges with ~40 MB RSS at ~4 GB/s.
+`single` (and merging inside `comfy`) stream tensor bytes straight from each shard into the output. Peak Python allocation is under 10 MiB regardless of model size; a 23 GB sharded transformer merges with ~40 MB RSS at ~4 GB/s.
 
 ## Library usage
 

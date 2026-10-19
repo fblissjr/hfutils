@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+
+- **`hfutils comfy <src> [parts...]`** and **`hfutils single <src> [parts...] -o <out>`**: task-oriented replacements for `convert --to ...`. Parts are positional with aliases (`dit`/`unet`, `te`, `te2`, `te3`, comma lists, `all`); no parts converts everything. Options grouped into Output / Selection / Safety help panels with examples.
+- **ComfyUI root defaults**: `--root` > `$COMFYUI_MODELS` > `hfutils config set comfyui_root <dir>` (new `config set|get|path`).
+- `comfy` guesses `--type` for single files/component dirs from the name (`--as` still accepted).
+
+### Deprecated
+
+- `hfutils convert --to comfyui|single` is hidden from help, still works, and prints a pointer to the new commands.
+
 ## 0.10.0
 
 ### Breaking

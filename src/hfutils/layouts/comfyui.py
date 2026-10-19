@@ -44,6 +44,36 @@ class ConvertTarget(str, Enum):
     LORA = "lora"
 
 
+# Friendly names accepted anywhere a pipeline component is selected.
+COMPONENT_ALIASES: dict[str, str] = {
+    "dit": "transformer", "unet": "transformer", "diffusion": "transformer",
+    "diffusion_model": "transformer", "model": "transformer",
+    "te": "text_encoder", "te1": "text_encoder", "clip": "text_encoder",
+    "te2": "text_encoder_2", "te3": "text_encoder_3",
+}
+
+
+def normalize_components(names: list[str], available: list[str]) -> list[str]:
+    """Resolve user-supplied component names (aliases, comma lists) against
+    the components actually present. `all` (alone or mixed) selects everything,
+    returned as []. Raises PlanError listing valid names on a miss."""
+    resolved: list[str] = []
+    for raw in names:
+        for token in raw.split(","):
+            token = token.strip().lower()
+            if not token:
+                continue
+            if token == "all":
+                return []
+            comp = COMPONENT_ALIASES.get(token, token)
+            if comp not in available:
+                have = ", ".join(available) or "(none detected)"
+                raise PlanError(f"component '{token}' not found in pipeline. Available: {have}")
+            if comp not in resolved:
+                resolved.append(comp)
+    return resolved
+
+
 # Which ComfyUI subfolder each ConvertTarget maps to.
 TARGET_FOLDERS: dict[ConvertTarget, str] = {
     ConvertTarget.DIFFUSION_MODEL: "diffusion_models",
