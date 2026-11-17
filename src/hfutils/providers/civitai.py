@@ -38,6 +38,20 @@ class ModelRef:
     file_id: int | None = None
 
 
+def safe_filename(name: str) -> str:
+    """Reduce an API-supplied file name to a bare file name.
+
+    `files[].name` is set by the uploader. Joined onto the output directory
+    as-is, `..` segments escape it and an absolute name replaces it outright.
+    Keeps the last path component (either separator style); raises
+    `ValueError` if nothing usable is left.
+    """
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if base in ("", ".", "..") or "\x00" in base:
+        raise ValueError(f"unsafe file name from CivitAI API: {name!r}")
+    return base
+
+
 def primary_file(files: list[dict]) -> dict | None:
     """Select the primary file from a CivitAI version's file list."""
     return next((f for f in files if f.get("primary")), files[0] if files else None)
@@ -134,7 +148,7 @@ class CivitaiClient:
 
             return DownloadInfo(
                 url=url,
-                filename=chosen["name"],
+                filename=safe_filename(chosen["name"]),
                 size_bytes=int(chosen.get("sizeKB", 0)) * 1024,
                 model_name=model["name"],
                 version_name=version["name"],

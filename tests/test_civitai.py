@@ -639,3 +639,56 @@ class TestDlApiKeyGuidance:
 
         assert result.exit_code != 0
         assert "CIVITAI_API_KEY" in result.output
+
+
+class TestDownloadFilenameIsConfined:
+    """files[].name is uploader-controlled. `output / name` with a name
+    holding `..` or an absolute path writes outside --output (an absolute
+    right-hand side replaces the left side of a Path join entirely)."""
+
+    def _model_with_file_name(self, name: str) -> dict:
+        return {
+            "id": 1,
+            "name": "M",
+            "modelVersions": [
+                {
+                    "id": 2,
+                    "name": "v",
+                    "files": [{"id": 3, "name": name, "sizeKB": 1, "primary": True}],
+                    "downloadUrl": "https://civitai.com/api/download/models/2",
+                }
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        "name, expected",
+        [
+            ("../../.bashrc", ".bashrc"),
+            ("/home/someone/.bashrc", ".bashrc"),
+            ("sub/dir/model.safetensors", "model.safetensors"),
+            ("..\\..\\model.safetensors", "model.safetensors"),
+            ("model.safetensors", "model.safetensors"),
+        ],
+    )
+    def test_filename_reduced_to_basename(self, name, expected):
+        with patch("urllib.request.urlopen", return_value=_mock_response(self._model_with_file_name(name))):
+            info = CivitaiClient().resolve_download(1)
+        assert info.filename == expected
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "../", "a/..", "bad\x00name.safetensors"])
+    def test_unusable_filename_raises(self, name):
+        with patch("urllib.request.urlopen", return_value=_mock_response(self._model_with_file_name(name))):
+            with pytest.raises(ValueError, match="unsafe file name"):
+                CivitaiClient().resolve_download(1)
+
+    def test_dl_writes_inside_output_dir(self, tmp_path):
+        out = tmp_path / "out"
+        with patch(
+            "urllib.request.urlopen", return_value=_mock_response(self._model_with_file_name("../escaped.safetensors"))
+        ), patch("hfutils.commands.civitai.download_file") as mock_dl:
+            mock_dl.side_effect = lambda url, dest, total_size, headers: dest.write_bytes(b"x") or True
+            result = CliRunner().invoke(app, ["civitai", "dl", "1", "--output", str(out)], input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert (out / "escaped.safetensors").exists()
+        assert not (tmp_path / "escaped.safetensors").exists()
