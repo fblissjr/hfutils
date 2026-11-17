@@ -523,3 +523,119 @@ class TestDlSidecar:
 
         assert result.exit_code != 0
         assert not (tmp_path / "model.safetensors.civitai.json").exists()
+
+
+class TestAirFileId:
+    """AIR's optional `+{fileId}` segment pins one ModelFile on a version:
+    urn:air:{ecosystem}:{type}:civitai:{id}[@{version}][+{fileId}][.{format}]."""
+
+    def test_full_urn_with_version_and_file(self):
+        ref = _ref("urn:air:minimaxh3:lora:civitai:123456@3416478+1234566")
+        assert (ref.model_id, ref.version_id, ref.file_id) == (123456, 3416478, 1234566)
+
+    def test_file_without_version(self):
+        ref = _ref("urn:air:sdxl:checkpoint:civitai:827184+2402203")
+        assert (ref.model_id, ref.version_id, ref.file_id) == (827184, None, 2402203)
+
+    def test_file_with_format_suffix(self):
+        ref = _ref("civitai:827184@2514310+2402203.safetensor")
+        assert (ref.model_id, ref.version_id, ref.file_id) == (827184, 2514310, 2402203)
+
+    def test_no_file_id_by_default(self):
+        assert _ref("urn:air:sdxl:lora:civitai:1@2").file_id is None
+        assert _ref("12345").file_id is None
+
+    def _two_file_model(self) -> dict:
+        return {
+            "id": 12345,
+            "name": "Multi File",
+            "modelVersions": [
+                {
+                    "id": 200,
+                    "name": "v2",
+                    "files": [
+                        {
+                            "id": 901, "name": "v2-bf16.safetensors", "sizeKB": 4, "primary": True,
+                            "downloadUrl": "https://civitai.com/api/download/models/200?fileId=901",
+                        },
+                    ],
+                    "downloadUrl": "https://civitai.com/api/download/models/200",
+                },
+                {
+                    "id": 100,
+                    "name": "v1",
+                    "files": [
+                        {
+                            "id": 801, "name": "v1-bf16.safetensors", "sizeKB": 4, "primary": True,
+                            "downloadUrl": "https://civitai.com/api/download/models/100?fileId=801",
+                        },
+                        {
+                            "id": 802, "name": "v1-fp8.safetensors", "sizeKB": 2,
+                            "downloadUrl": "https://civitai.com/api/download/models/100?fileId=802",
+                        },
+                    ],
+                    "downloadUrl": "https://civitai.com/api/download/models/100",
+                },
+            ],
+        }
+
+    def test_resolve_pinned_non_primary_file(self):
+        with patch("urllib.request.urlopen", return_value=_mock_response(self._two_file_model())):
+            info = CivitaiClient().resolve_download(12345, version_id=100, file_id=802)
+
+        assert info.filename == "v1-fp8.safetensors"
+        assert info.size_bytes == 2 * 1024
+        assert info.url == "https://civitai.com/api/download/models/100?fileId=802"
+        assert info.version_id == 100
+
+    def test_resolve_file_without_version_finds_its_version(self):
+        with patch("urllib.request.urlopen", return_value=_mock_response(self._two_file_model())):
+            info = CivitaiClient().resolve_download(12345, file_id=802)
+
+        assert info.version_id == 100
+        assert info.filename == "v1-fp8.safetensors"
+
+    def test_resolve_unknown_file_id_raises(self):
+        with patch("urllib.request.urlopen", return_value=_mock_response(self._two_file_model())):
+            with pytest.raises(ValueError, match="File 999 not found"):
+                CivitaiClient().resolve_download(12345, version_id=100, file_id=999)
+
+    def test_dl_air_with_file_id_downloads_that_file(self, tmp_path):
+        runner = CliRunner()
+        with patch(
+            "urllib.request.urlopen", return_value=_mock_response(self._two_file_model())
+        ), patch("hfutils.commands.civitai.download_file") as mock_dl:
+            mock_dl.side_effect = lambda url, dest, total_size, headers: dest.write_bytes(b"x") or True
+
+            result = runner.invoke(
+                app,
+                ["civitai", "dl", "urn:air:flux1:lora:civitai:12345@100+802", "--output", str(tmp_path)],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock_dl.call_args[0][0] == "https://civitai.com/api/download/models/100?fileId=802"
+        assert (tmp_path / "v1-fp8.safetensors").exists()
+
+
+class TestDlApiKeyGuidance:
+    """The key comes only from CIVITAI_API_KEY; --help and the failure
+    message have to say so, or a login-gated download is a dead end."""
+
+    def test_dl_help_names_the_env_var(self):
+        result = CliRunner().invoke(app, ["civitai", "dl", "--help"])
+        assert result.exit_code == 0
+        assert "CIVITAI_API_KEY" in result.output
+
+    def test_failed_download_without_key_points_at_env_var(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("CIVITAI_API_KEY", raising=False)
+        model = TestDlSidecar()._model_data()
+        with patch("urllib.request.urlopen", return_value=_mock_response(model)), patch(
+            "hfutils.commands.civitai.download_file", return_value=False
+        ):
+            result = CliRunner().invoke(
+                app, ["civitai", "dl", "12345", "--output", str(tmp_path)], input="y\n"
+            )
+
+        assert result.exit_code != 0
+        assert "CIVITAI_API_KEY" in result.output

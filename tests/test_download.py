@@ -129,3 +129,84 @@ class TestGetFileMetadata:
 
         assert size == 0
         assert filename == ""
+
+
+_LOGIN_PAGE = b'<!doctype html>\n<html lang="en"><head><title>Sign in</title></head></html>'
+
+
+class TestDownloadRejectsNonFileResponses:
+    """CivitAI answers an unauthenticated request for a login-gated model
+    with a redirect chain ending at an HTML login page (200 OK). urllib
+    follows it, and the old loop wrote that page into the .safetensors
+    destination and reported success."""
+
+    def test_html_response_fails_without_creating_dest(self, tmp_path):
+        dest = tmp_path / "model.safetensors"
+        resp = _FakeResponse(
+            _LOGIN_PAGE,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            url="https://auth.civitai.com/login?returnUrl=x",
+        )
+
+        with patch("urllib.request.urlopen", return_value=resp):
+            result = download_file("https://civitai.com/api/download/models/1", dest, total_size=10_000)
+
+        assert result is False
+        assert not dest.exists()
+
+    def test_html_response_leaves_real_partial_untouched(self, tmp_path):
+        dest = tmp_path / "model.safetensors"
+        partial = b"\x10\x00\x00\x00\x00\x00\x00\x00" + b"A" * 300
+        dest.write_bytes(partial)
+        resp = _FakeResponse(_LOGIN_PAGE, headers={"Content-Type": "text/html"}, status=200)
+
+        with patch("urllib.request.urlopen", return_value=resp):
+            result = download_file("https://example.com/file", dest, total_size=10_000)
+
+        assert result is False
+        assert dest.read_bytes() == partial
+
+    def test_html_partial_from_earlier_failure_is_not_resumed(self, tmp_path):
+        """A leftover login page must not be treated as a partial download:
+        resuming would append real bytes after the HTML."""
+        dest = tmp_path / "model.safetensors"
+        dest.write_bytes(_LOGIN_PAGE)
+        body = b"x" * 1000
+
+        with patch("urllib.request.urlopen", return_value=_FakeResponse(body)) as mock_open:
+            result = download_file("https://example.com/file", dest, total_size=1000)
+
+        assert result is True
+        assert mock_open.call_args[0][0].get_header("Range") is None
+        assert dest.read_bytes() == body
+
+
+class TestDownloadAuthNotForwarded:
+    """urllib copies every request header except Content-Length/Type onto a
+    redirect, so an API key sent to civitai.com would also reach the
+    storage host it redirects to. The key must stay on the first hop."""
+
+    def test_authorization_dropped_on_redirect_range_kept(self, tmp_path):
+        import urllib.request
+
+        dest = tmp_path / "model.safetensors"
+        dest.write_bytes(b"\x10\x00\x00\x00\x00\x00\x00\x00" + b"A" * 100)
+
+        with patch("urllib.request.urlopen", return_value=_FakeResponse(b"B" * 92, status=206)) as mock_open:
+            download_file(
+                "https://civitai.com/api/download/models/1",
+                dest,
+                total_size=200,
+                headers={"Authorization": "Bearer secret"},
+            )
+
+        req = mock_open.call_args[0][0]
+        assert req.get_header("Authorization") == "Bearer secret"
+
+        # Run the request through urllib's own redirect logic.
+        redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+            req, None, 307, "Temporary Redirect", {}, "https://storage.example.com/obj?sig=abc"
+        )
+        assert redirected is not None
+        assert redirected.get_header("Authorization") is None
+        assert redirected.get_header("Range") == "bytes=108-"

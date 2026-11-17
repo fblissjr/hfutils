@@ -41,6 +41,33 @@ def get_file_metadata(url: str, headers: dict | None = None) -> tuple[int, str]:
         return 0, ""
 
 
+# Headers that must reach only the host we asked, never a redirect target.
+# urllib copies `req.headers` onto every redirect (whatever the host);
+# `unredirected_hdrs` stays on the first hop. A provider's download URL
+# redirects to a presigned storage URL that carries its own auth.
+_FIRST_HOP_ONLY = frozenset({"authorization", "cookie"})
+
+_HTML_PREFIXES = (b"<!doctype html", b"<html")
+
+
+def _is_html_file(path: Path) -> bool:
+    """True if `path` holds an HTML page (e.g. a login page saved by an
+    earlier failed download) rather than the start of a model file."""
+    with open(path, "rb") as f:
+        head = f.read(64).lstrip().lower()
+    return head.startswith(_HTML_PREFIXES)
+
+
+def _build_request(url: str, headers: dict | None) -> urllib.request.Request:
+    req = urllib.request.Request(url)
+    for name, value in {**DEFAULT_HEADERS, **(headers or {})}.items():
+        if name.lower() in _FIRST_HOP_ONLY:
+            req.add_unredirected_header(name, value)
+        else:
+            req.add_header(name, value)
+    return req
+
+
 def download_file(
     url: str,
     dest: Path,
@@ -50,18 +77,26 @@ def download_file(
 ) -> bool:
     """Download a file with resume support and rich progress bar.
 
+    `Authorization` / `Cookie` in `headers` go to `url`'s host only and are
+    not forwarded across redirects. An HTML response (a login or error page
+    served with 200) is a failure, and `dest` is left as it was.
+
     Returns True on success, False on failure.
     """
     dest = Path(dest)
-    hdrs = {**DEFAULT_HEADERS, **(headers or {})}
-    req = urllib.request.Request(url, headers=hdrs)
+    req = _build_request(url, headers)
 
     mode = "wb"
     start_byte = 0
 
     if dest.exists():
         start_byte = dest.stat().st_size
-        if start_byte >= total_size and total_size > 0:
+        if start_byte > 0 and _is_html_file(dest):
+            console.print(
+                f"[yellow]warn:[/yellow] {dest.name} is an HTML page from an earlier failed download; restarting"
+            )
+            start_byte = 0
+        elif start_byte >= total_size and total_size > 0:
             console.print(f"Already downloaded: {dest.name}")
             return True
         if start_byte > 0:
@@ -71,6 +106,15 @@ def download_file(
 
     try:
         with urllib.request.urlopen(req) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if ctype.startswith("text/html"):
+                host = urllib.parse.urlparse(resp.url or url).netloc
+                console.print(
+                    f"[red]Download failed:[/red] {host} returned an HTML page, not the file. "
+                    "This is usually a login page: the download needs authentication."
+                )
+                return False
+
             if mode == "ab" and resp.status != 206:
                 # Server/CDN ignored our Range request and returned the full
                 # body -- appending it after the existing bytes would

@@ -1,4 +1,4 @@
-Last updated: 2026-10-18
+Last updated: 2026-11-17
 
 # hfutils
 
@@ -63,7 +63,7 @@ src/hfutils/
   providers/
     civitai.py            -- CivitaiClient API client
     download.py           -- resumable download + rich progress (uses make_progress)
-tests/                    -- 349 tests, pytest (includes Hypothesis property tests for stream_merge)
+tests/                    -- pytest (includes Hypothesis property tests for stream_merge)
 ```
 
 ## Dev
@@ -121,7 +121,10 @@ tests/                    -- 349 tests, pytest (includes Hypothesis property tes
 - Safetensors header: first 8 bytes = LE uint64 header length, then JSON, then tensor data. `data_offsets` in the header are relative to the start of the tensor data region (not the file).
 - `_FAMILY_RULES` order matters: more specific patterns first (Hunyuan Video before Flux).
 - CivitAI needs a realistic User-Agent (DEFAULT_HEADERS in providers/download.py).
-- CivitAI API key via `CIVITAI_API_KEY` env var only (no config file).
+- CivitAI API key via `CIVITAI_API_KEY` env var only (no config file, no CLI flag: a flag would put the key in shell history).
+- CivitAI answers an unauthenticated request for a login-gated file with a redirect chain ending at an HTML login page served 200, not a 401. `download_file` rejects any `text/html` response before opening `dest`, and won't resume onto an existing partial that is itself an HTML page.
+- `download_file` sends `Authorization`/`Cookie` via `add_unredirected_header`: urllib copies `req.headers` onto every redirect regardless of host, and the CivitAI download route redirects to presigned storage that must not receive the key.
+- AIR `+<fileId>` pins a non-primary file; that file's own `files[].downloadUrl` is used (the version-level `downloadUrl` serves the primary file).
 - Test fixtures use `safetensors.torch.save_file` (dev dep only); runtime merges never touch torch.
 - Diffusers uses `diffusion_pytorch_model.safetensors.index.json`; transformers uses `model.safetensors.index.json`. `*.safetensors.index.json` globbing accepts both.
 - `stream_merge` rejects duplicate tensor names across shards with a clear error.

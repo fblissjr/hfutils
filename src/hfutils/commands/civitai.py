@@ -21,7 +21,8 @@ from hfutils.inspect.common import format_size
 
 civitai_app = typer.Typer(
     name="civitai",
-    help="Search, inspect, and download models from CivitAI.",
+    help="Search, inspect, and download models from CivitAI. "
+    "Authenticates with the CIVITAI_API_KEY environment variable (needed for login-gated downloads).",
     no_args_is_help=True,
 )
 
@@ -122,10 +123,16 @@ def dl(
     ),
     host: str | None = typer.Option(None, "--host", help="API host override (e.g. civitai.com, civitai.red)"),
 ) -> None:
-    """Download a model from CivitAI."""
+    """Download a model from CivitAI.
+
+    Sends the CIVITAI_API_KEY environment variable as a Bearer token when set.
+    Without it, models whose creator requires login cannot be downloaded.
+    """
     ref, client = _resolve_target(target, host)
     effective_version = version if version is not None else ref.version_id
-    dl_info = _api_call(client.resolve_download, ref.model_id, version_id=effective_version)
+    dl_info = _api_call(
+        client.resolve_download, ref.model_id, version_id=effective_version, file_id=ref.file_id
+    )
 
     output.mkdir(parents=True, exist_ok=True)
     dest = output / dl_info.filename
@@ -142,7 +149,12 @@ def dl(
         raise typer.Abort()
 
     if not download_file(dl_info.url, dest, total_size=dl_info.size_bytes, headers=client.auth_headers):
-        fail(f"download failed: {dl_info.filename}")
+        if client.api_key:
+            fail(f"download failed: {dl_info.filename}")
+        fail(
+            f"download failed: {dl_info.filename}. CIVITAI_API_KEY is not set; "
+            "models that require login need it (export CIVITAI_API_KEY=<key>)."
+        )
     _write_sidecar(dl_info, dest)
 
 

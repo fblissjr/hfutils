@@ -1,4 +1,4 @@
-Last updated: 2026-10-19
+Last updated: 2026-11-17
 
 # hfutils
 
@@ -30,6 +30,17 @@ hfutils lora schemes                     # list known LoRA conversion schemes
 
 hfutils civitai search|info|dl           # CivitAI sub-app (unchanged)
 ```
+
+### CivitAI
+
+`civitai info` and `civitai dl` take a model ID, a civitai.com/.red URL, or an
+[AIR](https://developer.civitai.com/site/guide/air)
+(`urn:air:<eco>:<type>:civitai:<model>[@<version>][+<fileId>]`; `+<fileId>`
+pins one file of the version instead of its primary file).
+
+The API key comes only from the `CIVITAI_API_KEY` environment variable and is
+sent as `Authorization: Bearer`. Without it, public models still download;
+models whose creator requires login fail with an error naming the variable.
 
 ## `lora convert` examples
 

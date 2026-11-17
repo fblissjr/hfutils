@@ -29,11 +29,13 @@ class DownloadInfo:
 
 @dataclass
 class ModelRef:
-    """Parsed reference to a CivitAI model, optionally with a specific version and host."""
+    """Parsed reference to a CivitAI model, optionally pinned to a version,
+    a specific file of that version (AIR `+fileId`), and a host."""
 
     model_id: int
     version_id: int | None = None
     host: str = DEFAULT_HOST
+    file_id: int | None = None
 
 
 def primary_file(files: list[dict]) -> dict | None:
@@ -78,8 +80,13 @@ class CivitaiClient:
         model_id: int,
         *,
         version_id: int | None = None,
+        file_id: int | None = None,
     ) -> DownloadInfo:
-        """Get download info for a model. If `version_id` is None, the latest version is used.
+        """Get download info for a model.
+
+        `version_id` None means the latest version, or, when `file_id` is
+        given, whichever version holds that file. `file_id` None means the
+        version's primary file.
 
         Raises `ValueError` -- including for a malformed API response missing
         an expected key -- never a raw `KeyError`, so callers routing through
@@ -91,7 +98,14 @@ class CivitaiClient:
             if not versions:
                 raise ValueError(f"No versions found for model {model_id}")
 
-            if version_id is None:
+            if version_id is None and file_id is not None:
+                version = next(
+                    (v for v in versions if any(f.get("id") == file_id for f in v.get("files", []))),
+                    None,
+                )
+                if version is None:
+                    raise ValueError(f"File {file_id} not found in any version of model {model_id}")
+            elif version_id is None:
                 version = versions[0]
             else:
                 version = next((v for v in versions if v.get("id") == version_id), None)
@@ -101,14 +115,27 @@ class CivitaiClient:
                         f"Version {version_id} not found for model {model_id}. Available: {available}"
                     )
 
-            primary = primary_file(version.get("files", []))
-            if not primary:
-                raise ValueError(f"No files found for version {version.get('name', version_id)}")
+            files = version.get("files", [])
+            if file_id is not None:
+                chosen = next((f for f in files if f.get("id") == file_id), None)
+                if chosen is None:
+                    available = ", ".join(f"{f.get('id')} ({f.get('name')})" for f in files)
+                    raise ValueError(
+                        f"File {file_id} not found in version {version.get('id')}. Available: {available}"
+                    )
+                # The version-level downloadUrl serves the primary file; a
+                # pinned file has its own URL on its files[] entry.
+                url = chosen["downloadUrl"]
+            else:
+                chosen = primary_file(files)
+                if not chosen:
+                    raise ValueError(f"No files found for version {version.get('name', version_id)}")
+                url = version["downloadUrl"]
 
             return DownloadInfo(
-                url=version["downloadUrl"],
-                filename=primary["name"],
-                size_bytes=int(primary.get("sizeKB", 0)) * 1024,
+                url=url,
+                filename=chosen["name"],
+                size_bytes=int(chosen.get("sizeKB", 0)) * 1024,
                 model_name=model["name"],
                 version_name=version["name"],
                 model_id=int(model["id"]),
@@ -123,16 +150,17 @@ class CivitaiClient:
             ) from e
 
 
-_AIR_RE = re.compile(r"(?:^|:)civitai:(\d+)(?:@(\d+))?(?:$|[^\d])")
+_AIR_RE = re.compile(r"(?:^|:)civitai:(\d+)(?:@(\d+))?(?:\+(\d+))?(?:$|[^\d])")
 _URL_RE = re.compile(r"(civitai\.(?:com|red))/models/(\d+)")
 
 
 def parse_model_ref(target: str) -> ModelRef | None:
     """Parse a model reference from numeric ID, AIR URN, or CivitAI URL.
 
-    Supports civitai.com and civitai.red URLs, and AIR URNs of the form
-    `civitai:<modelId>` or `civitai:<modelId>@<versionId>` (also the full
-    `urn:air:<eco>:<type>:civitai:<modelId>@<versionId>` form).
+    Supports civitai.com and civitai.red URLs, and AIR identifiers
+    (https://developer.civitai.com/site/guide/air):
+    `[urn:][air:][<eco>:<type>:]civitai:<modelId>[@<versionId>][+<fileId>][.<format>]`.
+    `.<format>` is accepted and ignored; `+<fileId>` pins one file of the version.
     """
     if not target:
         return None
@@ -142,7 +170,8 @@ def parse_model_ref(target: str) -> ModelRef | None:
     air = _AIR_RE.search(target)
     if air:
         ver = int(air.group(2)) if air.group(2) else None
-        return ModelRef(model_id=int(air.group(1)), version_id=ver)
+        file_id = int(air.group(3)) if air.group(3) else None
+        return ModelRef(model_id=int(air.group(1)), version_id=ver, file_id=file_id)
 
     url = _URL_RE.search(target)
     if url:
