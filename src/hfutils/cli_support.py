@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Callable, NoReturn, TypeVar
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from hfutils.errors import HfutilsError
 from hfutils.formats.safetensors import verify_output
@@ -31,7 +32,8 @@ F = TypeVar("F", bound=Callable)
 
 
 def fail(msg: str, *, code: int = 1) -> NoReturn:
-    console.print(f"[red]Error:[/red] {msg}")
+    # Messages carry paths and API-supplied names; never parse them as markup.
+    console.print(f"[red]Error:[/red] {escape(msg)}")
     raise typer.Exit(code)
 
 

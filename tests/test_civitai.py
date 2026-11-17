@@ -668,6 +668,11 @@ class TestDownloadFilenameIsConfined:
             ("sub/dir/model.safetensors", "model.safetensors"),
             ("..\\..\\model.safetensors", "model.safetensors"),
             ("model.safetensors", "model.safetensors"),
+            # Windows drive-relative / absolute: `out / "C:x"` is `C:x` there.
+            ("C:evil.safetensors", "evil.safetensors"),
+            ("C:\\Users\\someone\\evil.safetensors", "evil.safetensors"),
+            # A remaining colon would address an NTFS alternate data stream.
+            ("model.safetensors:stream", "model.safetensors_stream"),
         ],
     )
     def test_filename_reduced_to_basename(self, name, expected):
@@ -675,7 +680,7 @@ class TestDownloadFilenameIsConfined:
             info = CivitaiClient().resolve_download(1)
         assert info.filename == expected
 
-    @pytest.mark.parametrize("name", ["", ".", "..", "../", "a/..", "bad\x00name.safetensors"])
+    @pytest.mark.parametrize("name", ["", ".", "..", "../", "a/..", "C:", "C:..", "bad\x00name.safetensors"])
     def test_unusable_filename_raises(self, name):
         with patch("urllib.request.urlopen", return_value=_mock_response(self._model_with_file_name(name))):
             with pytest.raises(ValueError, match="unsafe file name"):
@@ -692,3 +697,172 @@ class TestDownloadFilenameIsConfined:
         assert result.exit_code == 0, result.output
         assert (out / "escaped.safetensors").exists()
         assert not (tmp_path / "escaped.safetensors").exists()
+
+
+import hashlib
+import urllib.request as _ur
+
+_PAYLOAD = b"\x10\x00\x00\x00\x00\x00\x00\x00" + b"{}" + b" " * 14
+
+
+def _secure_model(
+    *,
+    name: str = "model.safetensors",
+    sha256: str | None = hashlib.sha256(_PAYLOAD).hexdigest().upper(),
+    pickle_scan: str | None = "Success",
+    virus_scan: str | None = "Success",
+    fmt: str = "SafeTensor",
+    url: str = "https://civitai.com/api/download/models/2",
+    model_name: str = "M",
+) -> dict:
+    f = {
+        "id": 3, "name": name, "sizeKB": 1, "primary": True,
+        "metadata": {"format": fmt},
+        "pickleScanResult": pickle_scan, "virusScanResult": virus_scan,
+        "downloadUrl": url,
+    }
+    if sha256 is not None:
+        f["hashes"] = {"SHA256": sha256}
+    return {
+        "id": 1, "name": model_name,
+        "modelVersions": [{"id": 2, "name": "v", "files": [f], "downloadUrl": url}],
+    }
+
+
+def _invoke_dl(tmp_path, model: dict, *, payload: bytes = _PAYLOAD, input: str = "y\n", args=()):
+    with patch("urllib.request.urlopen", return_value=_mock_response(model)), patch(
+        "hfutils.commands.civitai.download_file"
+    ) as mock_dl:
+        mock_dl.side_effect = lambda url, dest, total_size, headers: dest.write_bytes(payload) or True
+        result = CliRunner().invoke(
+            app, ["civitai", "dl", "1", "--output", str(tmp_path), *args], input=input
+        )
+    return result, mock_dl
+
+
+class TestDlVerifiesSha256:
+    def test_matching_hash_verified_and_kept(self, tmp_path):
+        result, _ = _invoke_dl(tmp_path, _secure_model())
+        assert result.exit_code == 0, result.output
+        assert "verified" in result.output.lower()
+        assert (tmp_path / "model.safetensors").read_bytes() == _PAYLOAD
+        sidecar = orjson.loads((tmp_path / "model.safetensors.civitai.json").read_bytes())
+        assert sidecar["sha256"] == hashlib.sha256(_PAYLOAD).hexdigest().upper()
+
+    def test_mismatch_fails_and_quarantines(self, tmp_path):
+        result, _ = _invoke_dl(tmp_path, _secure_model(), payload=b"tampered")
+        assert result.exit_code != 0
+        assert "SHA256 mismatch" in result.output
+        assert not (tmp_path / "model.safetensors").exists()
+        assert (tmp_path / "model.safetensors.sha256-mismatch").exists()
+        assert not (tmp_path / "model.safetensors.civitai.json").exists()
+
+    def test_missing_hash_warns(self, tmp_path):
+        result, _ = _invoke_dl(tmp_path, _secure_model(sha256=None))
+        assert result.exit_code == 0, result.output
+        assert "not verified" in result.output
+
+
+class TestDlScanGate:
+    """CivitAI scans every file for malicious pickles and viruses and
+    publishes the result per file."""
+
+    @pytest.mark.parametrize("field", ["pickle_scan", "virus_scan"])
+    def test_danger_refused_without_downloading(self, tmp_path, field):
+        result, mock_dl = _invoke_dl(tmp_path, _secure_model(**{field: "Danger"}))
+        assert result.exit_code != 0
+        assert "Danger" in result.output
+        mock_dl.assert_not_called()
+
+    @pytest.mark.parametrize("value", ["Pending", "Error", None])
+    def test_unscanned_defaults_to_no(self, tmp_path, value):
+        result, mock_dl = _invoke_dl(tmp_path, _secure_model(virus_scan=value), input="\n")
+        assert result.exit_code != 0
+        assert "scan" in result.output.lower()
+        mock_dl.assert_not_called()
+
+    def test_unscanned_can_be_confirmed(self, tmp_path):
+        result, mock_dl = _invoke_dl(tmp_path, _secure_model(pickle_scan="Pending"), input="y\n")
+        assert result.exit_code == 0, result.output
+        mock_dl.assert_called_once()
+
+    def test_pickle_format_warns(self, tmp_path):
+        result, _ = _invoke_dl(
+            tmp_path, _secure_model(name="old.ckpt", fmt="PickleTensor"), input="y\n"
+        )
+        assert result.exit_code == 0, result.output
+        # Not just "pickle": tmp_path's own name contains the test name.
+        assert "can run arbitrary code" in result.output
+
+
+class TestDlKeyStaysOnCivitai:
+    @pytest.mark.parametrize(
+        "url, sends_key",
+        [
+            ("https://civitai.com/api/download/models/2", True),
+            ("https://evil.example.com/api/download/models/2", False),
+            ("https://civitai.com.evil.example.com/x", False),
+            ("http://civitai.com/api/download/models/2", False),
+        ],
+    )
+    def test_key_only_to_client_host_over_https(self, tmp_path, monkeypatch, url, sends_key):
+        monkeypatch.setenv("CIVITAI_API_KEY", "secret")
+        result, mock_dl = _invoke_dl(tmp_path, _secure_model(url=url))
+        assert result.exit_code == 0, result.output
+        headers = mock_dl.call_args.kwargs["headers"]
+        assert ("Authorization" in headers) is sends_key
+
+    def test_api_request_key_not_forwarded_on_redirect(self):
+        client = CivitaiClient(api_key="secret")
+        with patch("urllib.request.urlopen", return_value=_mock_response({"items": []})) as mock_open:
+            client.search("x")
+        req = mock_open.call_args[0][0]
+        assert req.get_header("Authorization") == "Bearer secret"
+        redirected = _ur.HTTPRedirectHandler().redirect_request(
+            req, None, 307, "Temporary Redirect", {}, "https://elsewhere.example.com/"
+        )
+        assert redirected.get_header("Authorization") is None
+
+    @pytest.mark.parametrize("host", ["evil.com/x?", "user@evil.com", "a b", "", "https://civitai.com"])
+    def test_bad_host_rejected(self, host):
+        with patch("urllib.request.urlopen", return_value=_mock_response(_secure_model())) as mock_open:
+            result = CliRunner().invoke(app, ["civitai", "info", "1", "--host", host])
+        assert result.exit_code != 0
+        assert "Error" in result.output
+        assert not isinstance(result.exception, ValueError)
+        mock_open.assert_not_called()
+
+    def test_bad_host_env_rejected_by_search(self, monkeypatch):
+        monkeypatch.setenv("CIVITAI_HOST", "evil.com/x?")
+        with patch("urllib.request.urlopen", return_value=_mock_response({"items": []})) as mock_open:
+            result = CliRunner().invoke(app, ["civitai", "search", "x"])
+        assert result.exit_code != 0
+        assert "Error" in result.output
+        mock_open.assert_not_called()
+
+
+class TestApiStringsAreNotMarkup:
+    """Model, version, file and creator names come from uploaders; Rich
+    parses `[...]` in printed strings as markup."""
+
+    def test_info_prints_brackets_literally(self):
+        model = _secure_model(model_name="[/bold] [red]x")
+        model["creator"] = {"username": "[blink]u"}
+        with patch("urllib.request.urlopen", return_value=_mock_response(model)):
+            result = CliRunner().invoke(app, ["civitai", "info", "1"])
+        assert result.exit_code == 0, result.output
+        assert "[/bold] [red]x" in result.output
+        assert "[blink]u" in result.output
+
+    def test_search_prints_brackets_literally(self):
+        items = {"items": [{"id": 1, "name": "[/x]n", "type": "LORA", "creator": {"username": "c"}}]}
+        with patch("urllib.request.urlopen", return_value=_mock_response(items)):
+            result = CliRunner().invoke(app, ["civitai", "search", "q"])
+        assert result.exit_code == 0, result.output
+        assert "[/x]n" in result.output
+
+    def test_dl_prints_brackets_literally(self, tmp_path):
+        result, _ = _invoke_dl(tmp_path, _secure_model(model_name="[/bold]m", name="[x]f.safetensors"))
+        assert result.exit_code == 0, result.output
+        assert "[/bold]m" in result.output
+        assert "[x]f.safetensors" in result.output

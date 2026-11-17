@@ -1,5 +1,6 @@
 """Shared download logic with resume support and rich progress."""
 
+import hashlib
 import re
 import urllib.error
 import urllib.parse
@@ -7,9 +8,10 @@ import urllib.request
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 
 from hfutils.inspect.common import format_size
-from hfutils.io.progress import make_progress
+from hfutils.io.progress import COPY_CHUNK, make_progress
 
 console = Console()
 
@@ -58,7 +60,8 @@ def _is_html_file(path: Path) -> bool:
     return head.startswith(_HTML_PREFIXES)
 
 
-def _build_request(url: str, headers: dict | None) -> urllib.request.Request:
+def build_request(url: str, headers: dict | None) -> urllib.request.Request:
+    """Request with DEFAULT_HEADERS + `headers`; credentials stay on the first hop."""
     req = urllib.request.Request(url)
     for name, value in {**DEFAULT_HEADERS, **(headers or {})}.items():
         if name.lower() in _FIRST_HOP_ONLY:
@@ -84,7 +87,7 @@ def download_file(
     Returns True on success, False on failure.
     """
     dest = Path(dest)
-    req = _build_request(url, headers)
+    req = build_request(url, headers)
 
     mode = "wb"
     start_byte = 0
@@ -106,9 +109,19 @@ def download_file(
 
     try:
         with urllib.request.urlopen(req) as resp:
+            final_url = getattr(resp, "url", "") or ""
+            if urllib.parse.urlparse(url).scheme == "https" and final_url and (
+                urllib.parse.urlparse(final_url).scheme != "https"
+            ):
+                console.print(
+                    f"[red]Download failed:[/red] redirected from https to {escape(final_url.split('?')[0])}; "
+                    "refusing an unencrypted download"
+                )
+                return False
+
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype.startswith("text/html"):
-                host = urllib.parse.urlparse(resp.url or url).netloc
+                host = escape(urllib.parse.urlparse(final_url or url).netloc)
                 console.print(
                     f"[red]Download failed:[/red] {host} returned an HTML page, not the file. "
                     "This is usually a login page: the download needs authentication."
@@ -142,3 +155,21 @@ def download_file(
     except Exception as e:
         console.print(f"[red]Download failed:[/red] {e}")
         return False
+
+
+def sha256_file(path: Path, show_progress: bool = True) -> str:
+    """Hex SHA256 of `path`, streamed in COPY_CHUNK reads."""
+    path = Path(path)
+    h = hashlib.sha256()
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if show_progress and size > 0:
+            with make_progress(console) as progress:
+                task = progress.add_task("Verifying SHA256", total=size)
+                while chunk := f.read(COPY_CHUNK):
+                    h.update(chunk)
+                    progress.advance(task, len(chunk))
+        else:
+            while chunk := f.read(COPY_CHUNK):
+                h.update(chunk)
+    return h.hexdigest()

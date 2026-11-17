@@ -39,8 +39,22 @@ hfutils civitai search|info|dl           # CivitAI sub-app (unchanged)
 pins one file of the version instead of its primary file).
 
 The API key comes only from the `CIVITAI_API_KEY` environment variable and is
-sent as `Authorization: Bearer`. Without it, public models still download;
-models whose creator requires login fail with an error naming the variable.
+sent as `Authorization: Bearer`, only over https to the CivitAI host itself
+(never to a redirect target or another host a download URL names). Without it,
+public models still download; models whose creator requires login fail with an
+error naming the variable.
+
+`civitai dl` safety checks:
+
+- Refuses a file CivitAI's malware or pickle scan marked `Danger`. A scan that is
+  pending, errored, or missing, or a pickle-format file (`.ckpt`, `.pt`, ...),
+  prints a warning and the confirm prompt defaults to No.
+- Verifies every download (including an already-complete file) against the
+  SHA256 CivitAI publishes. On a mismatch the file is renamed to
+  `<name>.sha256-mismatch` so ComfyUI won't load it, and the command fails.
+- Uses only the last path component of the uploader-supplied file name, so a
+  download can't land outside `--output`.
+- Refuses an HTML response (a login page) and an https-to-http redirect.
 
 ## `lora convert` examples
 

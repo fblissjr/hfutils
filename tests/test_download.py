@@ -210,3 +210,27 @@ class TestDownloadAuthNotForwarded:
         assert redirected is not None
         assert redirected.get_header("Authorization") is None
         assert redirected.get_header("Range") == "bytes=108-"
+
+
+class TestDownloadRefusesHttpsDowngrade:
+    def test_redirect_to_plain_http_fails_without_writing(self, tmp_path):
+        dest = tmp_path / "model.safetensors"
+        resp = _FakeResponse(b"x" * 100, headers={"Content-Type": "application/octet-stream"},
+                             url="http://storage.example.com/obj")
+
+        with patch("urllib.request.urlopen", return_value=resp):
+            result = download_file("https://civitai.com/api/download/models/1", dest, total_size=100)
+
+        assert result is False
+        assert not dest.exists()
+
+
+class TestSha256File:
+    def test_matches_hashlib(self, tmp_path):
+        import hashlib
+        from hfutils.providers.download import sha256_file
+
+        p = tmp_path / "f.bin"
+        data = bytes(range(256)) * 5000
+        p.write_bytes(data)
+        assert sha256_file(p, show_progress=False) == hashlib.sha256(data).hexdigest()

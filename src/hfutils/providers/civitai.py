@@ -5,10 +5,11 @@ import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import PureWindowsPath
 
 import orjson
 
-from hfutils.providers.download import DEFAULT_HEADERS
+from hfutils.providers.download import build_request
 
 DEFAULT_HOST = "civitai.com"
 
@@ -25,6 +26,10 @@ class DownloadInfo:
     trained_words: list[str]
     base_model: str | None = None
     description: str | None = None
+    sha256: str | None = None
+    pickle_scan: str | None = None
+    virus_scan: str | None = None
+    file_format: str | None = None
 
 
 @dataclass
@@ -43,10 +48,12 @@ def safe_filename(name: str) -> str:
 
     `files[].name` is set by the uploader. Joined onto the output directory
     as-is, `..` segments escape it and an absolute name replaces it outright.
-    Keeps the last path component (either separator style); raises
-    `ValueError` if nothing usable is left.
+    Parsed as a Windows path, which splits on both separators and drops a
+    drive (`C:x` is drive-relative on Windows, escaping the directory); a
+    remaining `:` would address an NTFS alternate data stream, so it becomes
+    `_`. Raises `ValueError` if nothing usable is left.
     """
-    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    base = PureWindowsPath(name).name.replace(":", "_")
     if base in ("", ".", "..") or "\x00" in base:
         raise ValueError(f"unsafe file name from CivitAI API: {name!r}")
     return base
@@ -57,10 +64,18 @@ def primary_file(files: list[dict]) -> dict | None:
     return next((f for f in files if f.get("primary")), files[0] if files else None)
 
 
+# A bare hostname with an optional port: no scheme, path, query, or userinfo
+# that could redirect requests (and the API key) somewhere unintended.
+_HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::\d{1,5})?")
+
+
 class CivitaiClient:
     def __init__(self, api_key: str | None = None, host: str | None = None):
         self.api_key = api_key or os.environ.get("CIVITAI_API_KEY", "")
-        self.host = host or os.environ.get("CIVITAI_HOST", DEFAULT_HOST)
+        host = host if host is not None else os.environ.get("CIVITAI_HOST", DEFAULT_HOST)
+        if not _HOST_RE.fullmatch(host):
+            raise ValueError(f"invalid CivitAI host {host!r}: expected a bare hostname like civitai.com")
+        self.host = host.lower()
 
     @property
     def base_url(self) -> str:
@@ -72,12 +87,23 @@ class CivitaiClient:
             return {"Authorization": f"Bearer {self.api_key}"}
         return {}
 
+    def auth_headers_for(self, url: str) -> dict[str, str]:
+        """Auth headers only if `url` is https on this client's own host.
+
+        Download URLs come from the API response; the key must never go to
+        any other host, or over plain http.
+        """
+        parts = urllib.parse.urlparse(url)
+        if parts.scheme == "https" and parts.netloc.lower() == self.host:
+            return self.auth_headers
+        return {}
+
     def _request(self, endpoint: str, params: dict[str, str] | None = None) -> dict:
         url = f"{self.base_url}/{endpoint}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
 
-        req = urllib.request.Request(url, headers={**DEFAULT_HEADERS, **self.auth_headers})
+        req = build_request(url, self.auth_headers)
 
         with urllib.request.urlopen(req) as resp:
             return orjson.loads(resp.read())
@@ -157,6 +183,10 @@ class CivitaiClient:
                 trained_words=list(version.get("trainedWords") or []),
                 base_model=version.get("baseModel"),
                 description=model.get("description"),
+                sha256=(chosen.get("hashes") or {}).get("SHA256"),
+                pickle_scan=chosen.get("pickleScanResult"),
+                virus_scan=chosen.get("virusScanResult"),
+                file_format=(chosen.get("metadata") or {}).get("format"),
             )
         except (KeyError, TypeError) as e:
             raise ValueError(
