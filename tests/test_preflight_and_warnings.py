@@ -1,9 +1,9 @@
 """Tests for disk-space preflight and metadata-conflict warnings."""
 
+import json
 from pathlib import Path
 from unittest.mock import patch
 
-import orjson
 import pytest
 import torch
 from safetensors.torch import save_file
@@ -155,13 +155,13 @@ class TestMetadataWarnings:
             {"model_type": "b"},
         ])
         # Wrap shards into a sharded component dir
-        (tmp_path / "model.safetensors.index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {},
             "weight_map": {
                 "t1": "shard-00001.safetensors",
                 "t2": "shard-00002.safetensors",
             },
-        }))
+        }), encoding="utf-8")
         for p in shards:
             p.rename(tmp_path / p.name)  # already in tmp_path; noop, but explicit
 

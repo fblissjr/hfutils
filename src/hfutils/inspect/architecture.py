@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-import orjson
+from hfutils.inspect.common import loads_strict
 
 
 @dataclass
@@ -168,8 +168,8 @@ def extract_likely_triggers(metadata: dict[str, str], top: int = 10) -> list[str
     if not raw:
         return None
     try:
-        parsed = orjson.loads(raw)
-    except orjson.JSONDecodeError:
+        parsed = loads_strict(raw)
+    except ValueError:
         return None
     if not isinstance(parsed, dict) or not parsed:
         return None

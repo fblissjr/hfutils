@@ -1,8 +1,8 @@
 """CivitAI commands: search, info, download."""
 
+import json
 from pathlib import Path
 
-import orjson
 import typer
 from rich.console import Console
 from rich.markup import escape
@@ -232,7 +232,9 @@ def _write_sidecar(info: DownloadInfo, dest: Path) -> None:
         "description": info.description,
         "sha256": info.sha256,
     }
-    sidecar.write_bytes(orjson.dumps(payload, option=orjson.OPT_INDENT_2))
+    # Non-ASCII (descriptions, trigger words) stays literal UTF-8; bytes, not
+    # write_text, so no platform newline translation.
+    sidecar.write_bytes(json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"))
     if info.trained_words:
         console.print(f"  Triggers: {escape(', '.join(info.trained_words))}")
     console.print(f"  Sidecar:  {escape(str(sidecar))}")

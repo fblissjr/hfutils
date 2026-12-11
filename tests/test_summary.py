@@ -1,8 +1,8 @@
 """Tests for component summary (pre-conversion metadata display)."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 
@@ -28,10 +28,10 @@ def test_sharded_dir_summary(tmp_path):
     save_file({"x": torch.randn(4, 4)}, d / "model-00001-of-00002.safetensors")
     save_file({"y": torch.randn(4, 4)}, d / "model-00002-of-00002.safetensors")
     (d / "model.safetensors.index.json").write_bytes(
-        orjson.dumps({"metadata": {}, "weight_map": {
+        json.dumps({"metadata": {}, "weight_map": {
             "x": "model-00001-of-00002.safetensors",
             "y": "model-00002-of-00002.safetensors",
-        }})
+        }}).encode()
     )
 
     s = summarize_component(d)
@@ -43,7 +43,7 @@ def test_sharded_dir_summary(tmp_path):
 def test_architecture_from_config(tmp_path):
     d = tmp_path / "transformer"
     d.mkdir()
-    (d / "config.json").write_bytes(orjson.dumps({"_class_name": "ZImageTransformer2DModel"}))
+    (d / "config.json").write_text(json.dumps({"_class_name": "ZImageTransformer2DModel"}), encoding="utf-8")
     save_file({"x": torch.randn(2, 2)}, d / "model.safetensors")
 
     s = summarize_component(d)
@@ -66,7 +66,7 @@ def test_quantization_detected_via_dtype_label(tmp_path):
     header = {
         "w": {"dtype": "F8_E4M3", "shape": [4, 4], "data_offsets": [0, 16]},
     }
-    body = orjson.dumps(header)
+    body = json.dumps(header).encode()
     data = b"\x00" * 16
     path = tmp_path / "q.safetensors"
     with open(path, "wb") as f:

@@ -319,13 +319,13 @@ class TestConvertErrorHandling:
         assert not comfy.exists()
 
     def test_dry_run_surfaces_missing_component(self, tmp_path):
-        import orjson
+        import json
 
-        (tmp_path / "model_index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model_index.json").write_text(json.dumps({
             "_class_name": "P",
             "transformer": ["diffusers", "T"],
             "vae": ["diffusers", "AutoencoderKL"],
-        }))
+        }), encoding="utf-8")
         (tmp_path / "transformer").mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp_path / "transformer" / "model.safetensors")
         comfy = tmp_path / "comfy"
@@ -385,13 +385,13 @@ class TestConvertErrorHandling:
         """A component whose entire shard set failed to download (declared
         in model_index.json, zero weight files on disk) is a worse case
         than a partial shard loss and must also be refused."""
-        import orjson
+        import json
 
-        (tmp_path / "model_index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model_index.json").write_text(json.dumps({
             "_class_name": "P",
             "transformer": ["diffusers", "T"],
             "vae": ["diffusers", "AutoencoderKL"],
-        }))
+        }), encoding="utf-8")
         (tmp_path / "transformer").mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp_path / "transformer" / "model.safetensors")
         comfy = tmp_path / "comfy"
@@ -407,13 +407,13 @@ class TestConvertErrorHandling:
         assert not comfy.exists()
 
     def test_pipeline_missing_entire_component_force_writes_with_warning(self, tmp_path):
-        import orjson
+        import json
 
-        (tmp_path / "model_index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model_index.json").write_text(json.dumps({
             "_class_name": "P",
             "transformer": ["diffusers", "T"],
             "vae": ["diffusers", "AutoencoderKL"],
-        }))
+        }), encoding="utf-8")
         (tmp_path / "transformer").mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp_path / "transformer" / "model.safetensors")
         comfy = tmp_path / "comfy"

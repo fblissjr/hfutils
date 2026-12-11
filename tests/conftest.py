@@ -1,9 +1,9 @@
 """Shared test fixtures."""
 
+import json
 from pathlib import Path
 
 import numpy as np
-import orjson
 import torch
 from safetensors.torch import save_file
 
@@ -41,10 +41,10 @@ def make_sharded_component(
     s2 = f"{shard_prefix}-00002-of-00002.safetensors"
     save_file(t1, dir_path / s1)
     save_file(t2, dir_path / s2)
-    (dir_path / index_name).write_bytes(orjson.dumps({
+    (dir_path / index_name).write_text(json.dumps({
         "metadata": {},
         "weight_map": {**{k: s1 for k in t1}, **{k: s2 for k in t2}},
-    }))
+    }), encoding="utf-8")
     return {**t1, **t2}
 
 
@@ -118,14 +118,14 @@ def make_diffusers_pipeline(tmp: Path) -> None:
     - vae/: single-file
     - text_encoder/: single-file
     """
-    (tmp / "model_index.json").write_bytes(orjson.dumps({
+    (tmp / "model_index.json").write_text(json.dumps({
         "_class_name": "P",
         "transformer": ["diffusers", "T"],
         "vae": ["diffusers", "V"],
         "text_encoder": ["transformers", "E"],
-    }))
+    }), encoding="utf-8")
     (tmp / "transformer").mkdir()
-    (tmp / "transformer/config.json").write_bytes(orjson.dumps({"_class_name": "T"}))
+    (tmp / "transformer/config.json").write_text(json.dumps({"_class_name": "T"}), encoding="utf-8")
     make_sharded_component(
         tmp / "transformer",
         shard_prefix="diffusion_pytorch_model",

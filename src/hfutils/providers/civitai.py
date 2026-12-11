@@ -1,13 +1,12 @@
 """CivitAI API client."""
 
+import json
 import os
 import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-
-import orjson
 
 from hfutils.providers.download import build_request
 
@@ -106,7 +105,7 @@ class CivitaiClient:
         req = build_request(url, self.auth_headers)
 
         with urllib.request.urlopen(req) as resp:
-            return orjson.loads(resp.read())
+            return json.loads(resp.read())
 
     def search(self, query: str, limit: int = 10) -> list[dict]:
         data = self._request("models", {"query": query, "limit": str(limit)})

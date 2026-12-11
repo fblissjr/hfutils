@@ -2,9 +2,9 @@
 separately in tests/test_inspect_recursive.py -- this module tests the
 walker primitive in isolation."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 
@@ -16,7 +16,7 @@ def _make_flat_model(parent: Path, name: str) -> Path:
     d = parent / name
     d.mkdir()
     save_file({"w": torch.randn(2, 2)}, d / "model.safetensors")
-    (d / "config.json").write_bytes(orjson.dumps({"model_type": "test"}))
+    (d / "config.json").write_text(json.dumps({"model_type": "test"}), encoding="utf-8")
     return d
 
 

@@ -3,9 +3,9 @@ components. convert comfyui should pack the safetensors parts normally and
 surface a clear warning about the .bin components rather than crashing or
 silently skipping them."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 from typer.testing import CliRunner
@@ -20,12 +20,12 @@ runner = CliRunner()
 def _make_mixed_pipeline(tmp: Path) -> None:
     """transformer = sharded safetensors; vae = pytorch_model.bin (legacy);
     text_encoder = single-file safetensors."""
-    (tmp / "model_index.json").write_bytes(orjson.dumps({
+    (tmp / "model_index.json").write_text(json.dumps({
         "_class_name": "MixedPipeline",
         "transformer": ["diffusers", "T"],
         "vae": ["diffusers", "V"],
         "text_encoder": ["transformers", "E"],
-    }))
+    }), encoding="utf-8")
     transformer = tmp / "transformer"
     transformer.mkdir()
     save_file({"w": torch.randn(2, 2)}, transformer / "model.safetensors")

@@ -1,8 +1,8 @@
 """Source detection: classify a Path into one of the handled variants."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 
@@ -20,11 +20,11 @@ from tests.conftest import make_sharded_component as _make_sharded
 
 class TestDetectSource:
     def test_diffusers_pipeline(self, tmp_path):
-        (tmp_path / "model_index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model_index.json").write_text(json.dumps({
             "_class_name": "TestPipeline",
             "transformer": ["diffusers", "Test"],
             "vae": ["diffusers", "AutoencoderKL"],
-        }))
+        }), encoding="utf-8")
         (tmp_path / "transformer").mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp_path / "transformer/model.safetensors")
         (tmp_path / "vae").mkdir()
@@ -85,13 +85,13 @@ class TestDetectSource:
     def test_incomplete_sharded_dir_flagged(self, tmp_path):
         # Index claims two shards, only one is present.
         save_file({"a.weight": torch.randn(2, 2)}, tmp_path / "shard-00001-of-00002.safetensors")
-        (tmp_path / "model.safetensors.index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {},
             "weight_map": {
                 "a.weight": "shard-00001-of-00002.safetensors",
                 "b.weight": "shard-00002-of-00002.safetensors",
             },
-        }))
+        }), encoding="utf-8")
         src = detect_source(tmp_path)
         assert isinstance(src, ComponentSource)
         assert src.sharded
@@ -99,14 +99,14 @@ class TestDetectSource:
 
     def test_has_config_flag(self, tmp_path):
         save_file({"w": torch.randn(2, 2)}, tmp_path / "model.safetensors")
-        (tmp_path / "config.json").write_bytes(orjson.dumps({"model_type": "t"}))
+        (tmp_path / "config.json").write_text(json.dumps({"model_type": "t"}), encoding="utf-8")
         src = detect_source(tmp_path)
         assert isinstance(src, ComponentSource)
         assert src.has_config
 
     def test_pytorch_dir_detected(self, tmp_path):
         (tmp_path / "pytorch_model.bin").write_bytes(b"\x00" * 16)
-        (tmp_path / "config.json").write_bytes(orjson.dumps({"model_type": "t"}))
+        (tmp_path / "config.json").write_text(json.dumps({"model_type": "t"}), encoding="utf-8")
         src = detect_source(tmp_path)
         assert isinstance(src, PytorchDirSource)
         assert src.has_config
@@ -134,7 +134,7 @@ class TestEnrich:
         assert len(view.safetensors_headers[0].tensors) == 2
 
     def test_safetensors_file_enrich_picks_up_parent_config(self, tmp_path):
-        (tmp_path / "config.json").write_bytes(orjson.dumps({"model_type": "llama"}))
+        (tmp_path / "config.json").write_text(json.dumps({"model_type": "llama"}), encoding="utf-8")
         f = tmp_path / "model.safetensors"
         save_file({"w": torch.randn(2, 2)}, f)
 
@@ -143,16 +143,16 @@ class TestEnrich:
         assert view.config["model_type"] == "llama"
 
     def test_component_dir_enrich(self, tmp_path):
-        (tmp_path / "config.json").write_bytes(orjson.dumps({"architectures": ["LlamaForCausalLM"]}))
+        (tmp_path / "config.json").write_text(json.dumps({"architectures": ["LlamaForCausalLM"]}), encoding="utf-8")
         save_file({"w": torch.randn(4, 4)}, tmp_path / "shard-00001-of-00002.safetensors")
         save_file({"b": torch.randn(4)}, tmp_path / "shard-00002-of-00002.safetensors")
-        (tmp_path / "model.safetensors.index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {},
             "weight_map": {
                 "w": "shard-00001-of-00002.safetensors",
                 "b": "shard-00002-of-00002.safetensors",
             },
-        }))
+        }), encoding="utf-8")
 
         src = detect_source(tmp_path)
         assert isinstance(src, ComponentSource)

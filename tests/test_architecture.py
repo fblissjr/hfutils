@@ -1,6 +1,6 @@
 """Tests for architecture detection from tensor names."""
 
-import orjson
+import json
 
 from hfutils.inspect.architecture import detect_architecture, extract_likely_triggers
 
@@ -187,7 +187,7 @@ class TestLikelyTriggers:
             "img_a": {"mychar": 30, "smiling": 15, "1girl": 12},
             "img_b": {"mychar": 20, "1girl": 18, "outdoors": 5},
         }
-        metadata = {"ss_tag_frequency": orjson.dumps(freq).decode()}
+        metadata = {"ss_tag_frequency": json.dumps(freq)}
         triggers = extract_likely_triggers(metadata, top=3)
         # mychar: 50, 1girl: 30, smiling: 15
         assert triggers == ["mychar", "1girl", "smiling"]
@@ -195,7 +195,7 @@ class TestLikelyTriggers:
     def test_handles_flat_mapping(self):
         # Some trainers write a flat {tag: count} dict instead of nested.
         freq = {"trigger_word": 42, "background": 10}
-        metadata = {"ss_tag_frequency": orjson.dumps(freq).decode()}
+        metadata = {"ss_tag_frequency": json.dumps(freq)}
         triggers = extract_likely_triggers(metadata)
         assert triggers[0] == "trigger_word"
 
@@ -208,11 +208,11 @@ class TestLikelyTriggers:
 
     def test_strips_blank_tokens(self):
         freq = {"d": {"good": 5, "": 100, "  ": 50}}
-        metadata = {"ss_tag_frequency": orjson.dumps(freq).decode()}
+        metadata = {"ss_tag_frequency": json.dumps(freq)}
         assert extract_likely_triggers(metadata) == ["good"]
 
     def test_detect_architecture_exposes_triggers(self):
         freq = {"d": {"my_trigger": 99, "other": 1}}
-        metadata = {"ss_tag_frequency": orjson.dumps(freq).decode()}
+        metadata = {"ss_tag_frequency": json.dumps(freq)}
         result = detect_architecture(["weight"], metadata=metadata)
         assert result.likely_triggers == ["my_trigger", "other"]

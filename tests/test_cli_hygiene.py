@@ -1,8 +1,8 @@
 """Tests for the CLI hygiene pass: --version, repeatable --only/--skip, --as Enum."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 from typer.testing import CliRunner
@@ -14,12 +14,12 @@ runner = CliRunner()
 
 
 def _make_pipeline(tmp: Path) -> None:
-    (tmp / "model_index.json").write_bytes(orjson.dumps({
+    (tmp / "model_index.json").write_text(json.dumps({
         "_class_name": "P",
         "transformer": ["diffusers", "T"],
         "vae": ["diffusers", "V"],
         "text_encoder": ["transformers", "E"],
-    }))
+    }), encoding="utf-8")
     for name in ("transformer", "vae", "text_encoder"):
         (tmp / name).mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp / name / "model.safetensors")

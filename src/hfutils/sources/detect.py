@@ -11,10 +11,9 @@ The `level` kwarg controls whether per-shard integrity validation runs:
   Used by single-target inspect where the user wants corruption caught.
 """
 
+import json
 from enum import Enum
 from pathlib import Path
-
-import orjson
 
 from hfutils.inspect.common import read_json_if_exists
 from hfutils.inspect.gguf import read_gguf_header
@@ -71,8 +70,8 @@ def _dir_has_weight_file(subdir: Path) -> bool:
 
 def _check_incomplete(index_path: Path, present_names: set[str]) -> bool:
     try:
-        index = orjson.loads(index_path.read_bytes())
-    except (orjson.JSONDecodeError, OSError):
+        index = json.loads(index_path.read_bytes())
+    except (ValueError, RecursionError, OSError):
         return False
     expected = set(index.get("weight_map", {}).values())
     return bool(expected - present_names)
@@ -85,7 +84,7 @@ def check_shard_integrity(shards: list[Path]) -> IntegrityError | None:
     for shard in shards:
         try:
             raw = read_raw_header(shard)
-        except (ValueError, orjson.JSONDecodeError, OSError) as e:
+        except (ValueError, OSError) as e:
             return IntegrityError(kind="unreadable_header", file=shard, detail=str(e))
 
         declared = raw.tensors[-1].data_offset_end if raw.tensors else 0

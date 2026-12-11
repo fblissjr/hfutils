@@ -1,8 +1,8 @@
 """CLI-level tests for `hfutils inspect --recursive` (replaces the old `scan` command)."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 from typer.testing import CliRunner
@@ -16,7 +16,7 @@ def _make_flat_model(parent: Path, name: str) -> Path:
     d = parent / name
     d.mkdir()
     save_file({"w": torch.randn(2, 2)}, d / "model.safetensors")
-    (d / "config.json").write_bytes(orjson.dumps({"model_type": "test"}))
+    (d / "config.json").write_text(json.dumps({"model_type": "test"}), encoding="utf-8")
     return d
 
 
@@ -54,13 +54,13 @@ class TestInspectRecursive:
         d = tmp_path / "broken"
         d.mkdir()
         save_file({"a.weight": torch.randn(2, 2)}, d / "shard-00001-of-00002.safetensors")
-        (d / "model.safetensors.index.json").write_bytes(orjson.dumps({
+        (d / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {},
             "weight_map": {
                 "a.weight": "shard-00001-of-00002.safetensors",
                 "b.weight": "shard-00002-of-00002.safetensors",
             },
-        }))
+        }), encoding="utf-8")
 
         result = runner.invoke(app, ["inspect", str(tmp_path), "--recursive"])
         assert result.exit_code == 0, result.output

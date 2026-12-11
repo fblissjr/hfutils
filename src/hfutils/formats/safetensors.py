@@ -1,7 +1,7 @@
 """Streaming safetensors operations that bypass torch entirely.
 
 The key primitive is `stream_merge`: combine several sharded safetensors into
-one output file using only stdlib file I/O plus orjson. Peak memory is the
+one output file using only stdlib file I/O and `json`. Peak memory is the
 chunk buffer (a few MiB) plus the merged header JSON -- never the tensor data.
 
 Format recap (LE throughout):
@@ -13,10 +13,9 @@ The JSON header maps tensor name -> {dtype, shape, data_offsets: [start, end]}
 where offsets are relative to the start of the tensor_data region.
 """
 
+import json
 import struct
 from pathlib import Path
-
-import orjson
 
 from hfutils.errors import StreamMergeError
 from hfutils.events import MergeObserver, NullMergeObserver
@@ -84,6 +83,19 @@ def _apply_key_prefix_map(name: str, key_prefix_map: dict[str, str]) -> str:
     return name
 
 
+def encode_header_json(header: dict) -> bytes:
+    """Serialize a safetensors JSON header (without the length prefix).
+
+    Compact separators and literal UTF-8 for non-ASCII tensor names and
+    metadata, so a rewritten header keeps the byte layout earlier hfutils
+    releases wrote. Shared by every writer (`stream_merge`,
+    `formats/lora.convert_lora_keys`); don't serialize a header any other way.
+    """
+    return json.dumps(
+        header, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+    ).encode("utf-8")
+
+
 def _build_merged_header_json(
     headers: list[RawHeader],
     shard_paths: list[Path],
@@ -127,7 +139,7 @@ def _build_merged_header_json(
     if metadata:
         tensors_json["__metadata__"] = metadata
 
-    return orjson.dumps(tensors_json), plan, warnings
+    return encode_header_json(tensors_json), plan, warnings
 
 
 # Output manifest from stream_merge: tensor name -> (dtype, tuple-of-shape).
@@ -210,7 +222,7 @@ def verify_output(output_path: Path, manifest: Manifest) -> tuple[bool, str | No
     """
     try:
         out = read_raw_header(output_path)
-    except (ValueError, OSError, orjson.JSONDecodeError) as e:
+    except (ValueError, OSError) as e:
         return False, f"unreadable output ({e})"
 
     out_tensors: Manifest = {

@@ -1,9 +1,9 @@
 """Tests for safetensors header-only inspection."""
 
+import json
 import struct
 from pathlib import Path
 
-import orjson
 import pytest
 
 from hfutils.inspect.safetensors import read_header, read_raw_header_or_raise
@@ -12,7 +12,7 @@ from hfutils.inspect.common import SafetensorsHeader, TensorInfo
 
 def _make_safetensors(tmp: Path, header_dict: dict) -> Path:
     """Create a minimal safetensors file with the given header JSON."""
-    header_bytes = orjson.dumps(header_dict)
+    header_bytes = json.dumps(header_dict).encode()
     max_offset = 0
     for key, val in header_dict.items():
         if key == "__metadata__":
@@ -112,7 +112,7 @@ class TestReadHeader:
         header_dict = {
             "__metadata__": {"format": "pt"},
         }
-        header_bytes = orjson.dumps(header_dict)
+        header_bytes = json.dumps(header_dict).encode()
         path = tmp_path / "empty.safetensors"
         with open(path, "wb") as f:
             f.write(struct.pack("<Q", len(header_bytes)))

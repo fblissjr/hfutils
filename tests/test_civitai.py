@@ -1,8 +1,8 @@
 """Tests for CivitAI provider."""
 
+import json
 from unittest.mock import patch, MagicMock
 
-import orjson
 import pytest
 from typer.testing import CliRunner
 
@@ -12,7 +12,7 @@ from hfutils.providers.civitai import CivitaiClient, parse_model_ref, DownloadIn
 
 def _mock_response(data: dict) -> MagicMock:
     """Create a mock urllib response returning JSON."""
-    body = orjson.dumps(data)
+    body = json.dumps(data).encode()
     resp = MagicMock()
     resp.read.return_value = body
     resp.__enter__ = lambda s: s
@@ -397,7 +397,7 @@ class TestDlSidecar:
         sidecar = tmp_path / "model.safetensors.civitai.json"
         assert sidecar.exists()
 
-        data = orjson.loads(sidecar.read_bytes())
+        data = json.loads(sidecar.read_bytes())
         assert data["model_id"] == 12345
         assert data["version_id"] == 100
         assert data["model_name"] == "Flux LoRA"
@@ -443,7 +443,7 @@ class TestDlSidecar:
         assert result.exit_code == 0, result.output
         assert (tmp_path / "v1.safetensors").exists()
         sidecar = tmp_path / "v1.safetensors.civitai.json"
-        assert orjson.loads(sidecar.read_bytes())["version_id"] == 100
+        assert json.loads(sidecar.read_bytes())["version_id"] == 100
 
     def test_dl_uses_url_embedded_version(self, tmp_path):
         runner = CliRunner()
@@ -746,7 +746,7 @@ class TestDlVerifiesSha256:
         assert result.exit_code == 0, result.output
         assert "verified" in result.output.lower()
         assert (tmp_path / "model.safetensors").read_bytes() == _PAYLOAD
-        sidecar = orjson.loads((tmp_path / "model.safetensors.civitai.json").read_bytes())
+        sidecar = json.loads((tmp_path / "model.safetensors.civitai.json").read_bytes())
         assert sidecar["sha256"] == hashlib.sha256(_PAYLOAD).hexdigest().upper()
 
     def test_mismatch_fails_and_quarantines(self, tmp_path):

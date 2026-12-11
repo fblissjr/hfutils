@@ -7,7 +7,6 @@ requires-python = ">=3.13"
 authors = [{name = "Fred Bliss"}]
 dependencies = [
     "typer>=0.21",
-    "orjson>=3.10",
     "rich>=13.0",
     "safetensors",
 ]

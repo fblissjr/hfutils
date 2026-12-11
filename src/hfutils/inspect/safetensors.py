@@ -9,9 +9,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
-import orjson
-
-from hfutils.inspect.common import SafetensorsHeader, TensorInfo
+from hfutils.inspect.common import SafetensorsHeader, TensorInfo, loads_strict
 
 
 @dataclass
@@ -34,7 +32,7 @@ class RawHeader:
 
 
 def _parse_header_bytes(header_bytes: bytes) -> tuple[dict[str, str], list[RawTensorEntry]]:
-    header_dict = orjson.loads(header_bytes)
+    header_dict = loads_strict(header_bytes)
     metadata = header_dict.pop("__metadata__", {}) or {}
     tensors = [
         RawTensorEntry(
@@ -73,13 +71,13 @@ def read_raw_header(path: Path) -> RawHeader:
 
 def read_raw_header_or_raise(path: Path, error_cls: type[Exception] = OSError) -> RawHeader:
     """`read_raw_header`, translating malformed-input errors (`ValueError`,
-    `OSError`, `orjson.JSONDecodeError`) into `error_cls` -- so a caller that
-    needs a specific `HfutilsError` subclass (`StreamMergeError`,
-    `LoraConvertError`, ...) gets one directly, instead of hand-rolling the
-    same try/except at every call site."""
+    which includes `json.JSONDecodeError`, and `OSError`) into `error_cls` --
+    so a caller that needs a specific `HfutilsError` subclass
+    (`StreamMergeError`, `LoraConvertError`, ...) gets one directly, instead
+    of hand-rolling the same try/except at every call site."""
     try:
         return read_raw_header(path)
-    except (ValueError, OSError, orjson.JSONDecodeError) as e:
+    except (ValueError, OSError) as e:
         raise error_cls(f"could not read header of {path}: {e}") from e
 
 

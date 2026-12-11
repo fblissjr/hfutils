@@ -1,8 +1,8 @@
 """PackPlan object: total_bytes, validate, iteration."""
 
+import json
 from pathlib import Path
 
-import orjson
 import torch
 from safetensors.torch import save_file
 
@@ -117,10 +117,10 @@ class TestBrokenOps:
 
 class TestPlanComfyuiReturnsPackPlan:
     def test_pipeline_returns_plan_with_source_and_meta(self, tmp_path):
-        (tmp_path / "model_index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model_index.json").write_text(json.dumps({
             "_class_name": "P",
             "transformer": ["diffusers", "T"],
-        }))
+        }), encoding="utf-8")
         (tmp_path / "transformer").mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp_path / "transformer/model.safetensors")
 

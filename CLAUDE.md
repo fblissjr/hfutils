@@ -1,4 +1,4 @@
-Last updated: 2026-11-17
+Last updated: 2026-12-11
 
 # hfutils
 
@@ -41,7 +41,7 @@ src/hfutils/
     lora.py               -- `lora` sub-app: convert (key-scheme rename) + schemes
     civitai.py            -- civitai sub-app (search, info, dl)
   formats/
-    safetensors.py        -- stream_merge + detect_key_prefix_map + verify_output + raw header helpers (pure Python, no torch)
+    safetensors.py        -- stream_merge + detect_key_prefix_map + verify_output + encode_header_json + raw header helpers (pure Python, no torch)
     lora.py               -- LoraScheme + LORA_SCHEMES registry + convert_lora_keys (streaming key rename) + fuse_lora (torch, bake into base)
   sources/
     detect.py             -- detect_source(path, level: DetectLevel) + enrich(source) -> EnrichedView + check_shard_integrity(shards) (declared-vs-actual size; also called directly at plan time for single-shard ops, bypassing DetectLevel -- see Conventions)
@@ -50,7 +50,7 @@ src/hfutils/
     comfyui.py            -- DIFFUSERS_COMPONENTS + TARGET_FOLDERS (keyed on ConvertTarget) + plan_comfyui + plan_single (supports PipelineSource, ComponentSource, SafetensorsFileSource); PackOp has a cached total_bytes and an optional problem (incomplete/corrupt source)
     plan.py               -- PackPlan (total_bytes is sum of op.total_bytes, lazily; validate() is CLI-only advisory, broken_ops()/missing are hard-stopped by PlanRunner)
   inspect/
-    common.py             -- TensorInfo, SafetensorsHeader (with .combine()), DTYPE_SIZES, QUANT_DTYPE_LABELS, format_size/params, read_json_if_exists
+    common.py             -- TensorInfo, SafetensorsHeader (with .combine()), DTYPE_SIZES, QUANT_DTYPE_LABELS, format_size/params, read_json_if_exists, loads_strict
     safetensors.py        -- read_header + read_raw_header (per-tensor data_offsets) + read_raw_header_or_raise(path, error_cls=...) (shared by formats/{safetensors,lora}.py)
     gguf.py               -- GGUF header reader; rope params, token ids, chat template
     architecture.py       -- _FAMILY_RULES + architecture_name_from_config
@@ -79,13 +79,13 @@ tests/                    -- pytest (includes Hypothesis property tests for stre
 
 ## Dependencies
 
-- Runtime: `typer`, `orjson`, `rich`, `safetensors` (no torch).
+- Runtime: `typer`, `rich`, `safetensors` (no torch). JSON is stdlib `json`.
 - Extras `[ml]`: `torch`, `safetensors[torch]` -- for users who want ad-hoc Python imports.
 - Dev: `pytest`, `gguf`, `torch`, `safetensors[torch]` (fixtures need torch).
 
 ## Conventions
 
-- All JSON via orjson, never stdlib json
+- All JSON via stdlib `json`. Do not add orjson back as a dependency (dropped for unfixed memory-safety advisories). Untrusted JSON that may be re-serialized or computed on (safetensors headers, kohya metadata) goes through `inspect/common.loads_strict` (rejects NaN/Infinity, out-of-range floats, lone surrogates; all failures are `ValueError`). Safetensors headers are written only by `formats/safetensors.encode_header_json` (compact separators, `ensure_ascii=False`).
 - Rich console for all user-facing output
 - Memory-bound tests use `tracemalloc` (Python-heap scoped), never `ru_maxrss` (process-wide, flaky).
 - **Source is a discriminated union.** `Source = PipelineSource | ComponentSource | SafetensorsFileSource | GgufFileSource | PytorchDirSource | UnknownSource`. Dispatch via `match src:` or `isinstance`. Do not invent a kind enum. `detect_source(path, level: DetectLevel)` is the only classification point; `enrich(source)` returns a fresh `EnrichedView` (immutable pattern, safe to call from threads).

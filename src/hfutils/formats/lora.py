@@ -32,11 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import orjson
-
 from hfutils.errors import LoraConvertError
 from hfutils.events import MergeObserver, NullMergeObserver
-from hfutils.formats.safetensors import Manifest
+from hfutils.formats.safetensors import Manifest, encode_header_json
 from hfutils.inspect.common import QUANT_DTYPE_LABELS
 from hfutils.inspect.safetensors import RawHeader, read_raw_header_or_raise
 from hfutils.io.progress import stream_region, unlink_on_error
@@ -224,7 +222,7 @@ def convert_lora_keys(
     if raw.metadata:
         new_tensors["__metadata__"] = raw.metadata
 
-    header_bytes = orjson.dumps(new_tensors)
+    header_bytes = encode_header_json(new_tensors)
 
     data_total = src_path.stat().st_size - raw.data_region_start
     obs.on_total(data_total)

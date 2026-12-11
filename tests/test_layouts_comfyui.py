@@ -1,8 +1,8 @@
 """ComfyUI layout planning: Source -> list of PackOps."""
 
+import json
 from pathlib import Path
 
-import orjson
 import pytest
 import torch
 from safetensors.torch import save_file
@@ -25,12 +25,12 @@ def _truncate(path: Path, remove_bytes: int) -> None:
 
 
 def _make_pipeline(tmp: Path) -> None:
-    (tmp / "model_index.json").write_bytes(orjson.dumps({
+    (tmp / "model_index.json").write_text(json.dumps({
         "_class_name": "P",
         "transformer": ["diffusers", "T"],
         "vae": ["diffusers", "V"],
         "text_encoder": ["transformers", "E"],
-    }))
+    }), encoding="utf-8")
     for name in ("transformer", "vae", "text_encoder"):
         (tmp / name).mkdir()
         save_file({"w": torch.randn(2, 2)}, tmp / name / "model.safetensors")
@@ -83,13 +83,13 @@ class TestPlanComfyui:
         # Sharded component dir
         save_file({"a": torch.randn(2, 2)}, tmp_path / "shard-00001-of-00002.safetensors")
         save_file({"b": torch.randn(2, 2)}, tmp_path / "shard-00002-of-00002.safetensors")
-        (tmp_path / "model.safetensors.index.json").write_bytes(orjson.dumps({
+        (tmp_path / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {},
             "weight_map": {
                 "a": "shard-00001-of-00002.safetensors",
                 "b": "shard-00002-of-00002.safetensors",
             },
-        }))
+        }), encoding="utf-8")
         src = detect_source(tmp_path)
 
         plan = plan_comfyui(src, tmp_path / "c", name="X", target=ConvertTarget.DIFFUSION_MODEL)
@@ -203,14 +203,14 @@ class TestPlanComfyuiMissingComponents:
         """model_index.json declares vae, but the vae/ directory never
         made it to disk at all -- total component loss (e.g. every shard's
         download failed), not partial."""
-        (tmp / "model_index.json").write_bytes(orjson.dumps({
+        (tmp / "model_index.json").write_text(json.dumps({
             "_class_name": "P",
             "transformer": ["diffusers", "T"],
             "vae": ["diffusers", "AutoencoderKL"],
             "text_encoder": ["transformers", "E"],
             "scheduler": ["diffusers", "S"],
             "tokenizer": ["transformers", "Tok"],
-        }))
+        }), encoding="utf-8")
         for name in ("transformer", "text_encoder"):
             (tmp / name).mkdir()
             save_file({"w": torch.randn(2, 2)}, tmp / name / "model.safetensors")

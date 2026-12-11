@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Dropped the `orjson` dependency; all JSON goes through stdlib `json`.** orjson 3.11.8 has open memory-safety advisories (in `loads` and `dumps`) with no fixed release. Written safetensors headers (`stream_merge`, `lora convert`) and `.civitai.json` sidecars stay byte-identical: compact separators and literal UTF-8 in headers, 2-space indent in sidecars. Safetensors headers and kohya `ss_tag_frequency` are still parsed strictly (`NaN`/`Infinity`, out-of-range floats, unpaired surrogate escapes and runaway nesting are rejected as malformed), so a crafted header fails the same clean way it did before.
+- `config.json`, `model_index.json` and shard index files are now parsed with stdlib leniency: a config containing `NaN`/`Infinity` (which Python's own `json.dumps` writes) is read instead of being treated as unreadable.
+
 ## 0.11.0
 
 ### Added

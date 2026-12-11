@@ -1,9 +1,11 @@
 """Shared types and formatting for model inspection."""
 
+import json
+import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-
-import orjson
+from typing import Any, NoReturn
 
 
 def read_json_if_exists(path: Path) -> dict | None:
@@ -16,9 +18,50 @@ def read_json_if_exists(path: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
-        return orjson.loads(path.read_bytes())
-    except (orjson.JSONDecodeError, OSError):
+        return json.loads(path.read_bytes())
+    except (ValueError, RecursionError, OSError):
+        # ValueError covers json.JSONDecodeError and UnicodeDecodeError;
+        # RecursionError is what json raises on pathologically deep nesting.
         return None
+
+
+# An escaped UTF-16 surrogate (\uD800-\uDFFF). Paired ones are fine; a lone
+# one decodes to a str that cannot be encoded back to UTF-8.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+
+
+def _reject_constant(name: str) -> NoReturn:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _parse_finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"number out of range: {text}")
+    return value
+
+
+def loads_strict(data: bytes | str) -> Any:
+    """`json.loads` without the stdlib's extensions to JSON.
+
+    For untrusted input whose parsed value may be written back out (a
+    safetensors header) or fed to arithmetic (kohya tag counts). Rejects what
+    RFC 8259 rejects and `json.loads` accepts: `NaN`/`Infinity`/`-Infinity`,
+    numbers too large for a float (`1e400`, which `json.loads` makes `inf`),
+    non-UTF-8 bytes, and unpaired surrogate escapes. Every malformed-input
+    failure, including nesting deep enough to raise `RecursionError`, comes
+    out as a `ValueError` (`json.JSONDecodeError` is one).
+    """
+    text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
+    try:
+        value = json.loads(text, parse_constant=_reject_constant, parse_float=_parse_finite_float)
+        if _SURROGATE_ESCAPE.search(text):
+            json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except RecursionError as e:
+        raise ValueError("JSON nested too deeply") from e
+    except UnicodeEncodeError as e:
+        raise ValueError(f"JSON contains an unpaired surrogate escape ({e.reason})") from e
+    return value
 
 
 def format_size(size_bytes: int, decimals: int = 2) -> str:
